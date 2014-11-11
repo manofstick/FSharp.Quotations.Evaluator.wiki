@@ -31,7 +31,16 @@ Some potential optimizations
     | ExprShape.ShapeLambda (var, expr) -> Some (Expr.Lambda (var, f expr))
     | untouched -> Some untouched
 
+    let rec constantReplacement var value = function
+    | Patterns.Var v when v = var -> value
+    | TraverseExpr (constantReplacement var value) result -> result
+    | _ -> failwith "Invalid logic"
+
     let rec optimize = function
+    | Patterns.Let (var, binding, body) when not var.IsMutable ->
+        match optimize binding with
+        | (Patterns.Value _) as value -> optimize <| constantReplacement var value body
+        | optimizedBinding -> Expr.Let (var, optimizedBinding, optimize body)
     | Patterns.Application (Lambda(var, body), input) -> optimize <| Expr.Let (var, input, body)
     | Λ ``|>`` (None, _, [x1;x2]) -> optimize <| Expr.Application (x2, x1)
     | Λ ``<|`` (None, _, [x1;x2]) -> optimize <| Expr.Application (x1, x2)
