@@ -1,60 +1,84 @@
-Some potential optimizations
+Potential recursive implementation
 
-    let (|Λ|_|) (``method``:MethodInfo) = function
-    | Patterns.Call (o, methodInfo, args) when methodInfo.IsGenericMethod && methodInfo.Name = ``method``.Name ->
-        let generic = methodInfo.GetGenericMethodDefinition() 
-        if ``method`` = generic then
-            let genericArgs = methodInfo.GetGenericArguments ()
-            Some (o, genericArgs, args)
-        else
-            None
-    | _ -> None
+    let rec getFieldName = function
+    | Patterns.FieldGet (_,field) -> field.Name
+    | pattern -> failwith <| sprintf "Expected FieldGet, got %A" pattern
 
-    let rec getMethodInfo = function
-    | Patterns.Call(_,``method``,_) -> ``method``
-    | Patterns.Lambda(_,body) -> getMethodInfo body
-    | _ -> failwith "Unexpected Form"
+    type RecursiveFunc<'a,'result> (makeRecursiveFunction:(Expression->InvocationExpression)->Func<'a,'result>) as this =
+        inherit FSharpFunc<'a,'result>()
 
-    let getGenericMethodInfo functionExpression =
-        let methodInfo = getMethodInfo functionExpression
-        if not methodInfo.IsGenericMethod then
-            failwith "Logic error; expected only generic methods"
-        methodInfo.GetGenericMethodDefinition ()
+        let rec _recursiveFunction =
+            let ``function`` =
+                Expression.Field(
+                    Expression.Constant(
+                        this,
+                        typeof<RecursiveFunc<'a,'result>>),
+                    getFieldName <@ _recursiveFunction @>)
 
-    let ``|>`` = getGenericMethodInfo <@ (|>) @>
-    let ``<|`` = getGenericMethodInfo <@ (<|) @>
-    let ``+``  = getGenericMethodInfo <@ (+) @>
-    let ``id`` = getGenericMethodInfo <@ id @>
+            makeRecursiveFunction (fun a -> Expression.Invoke(``function``,a));
 
-    let (|TraverseExpr|_|) f = function
-    | ExprShape.ShapeCombination (o, exprlist) -> Some (ExprShape.RebuildShapeCombination (o, List.map f exprlist))
-    | ExprShape.ShapeLambda (var, expr) -> Some (Expr.Lambda (var, f expr))
-    | untouched -> Some untouched
+        override __.Invoke a = _recursiveFunction.Invoke a
 
-    let rec constantReplacement var value = function
-    | Patterns.Var v when v = var -> value
-    | TraverseExpr (constantReplacement var value) result -> result
-    | _ -> failwith "Invalid logic"
+    type RecursiveFunc<'a,'b,'result> (makeRecursiveFunction:(Expression->Expression->InvocationExpression)->Func<'a,'b,'result>) as this =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'result>()
 
-    let rec optimize = function
-    | Patterns.Let (var, binding, body) when not var.IsMutable ->
-        match optimize binding with
-        | (Patterns.Value _) as value -> optimize <| constantReplacement var value body
-        | optimizedBinding -> Expr.Let (var, optimizedBinding, optimize body)
-    | Patterns.Application (Lambda(var, body), input) -> optimize <| Expr.Let (var, input, body)
-    | Λ ``|>`` (None, _, [x1;x2]) -> optimize <| Expr.Application (x2, x1)
-    | Λ ``<|`` (None, _, [x1;x2]) -> optimize <| Expr.Application (x1, x2)
-    | Λ ``+`` (None, [|t1;_;_|], [x1;x2]) when t1 = typeof<string> ->
-        let rec getStrings strings = function
-        | Λ ``+`` (None, [|t1;_;_|], [x1;x2]) when t1 = typeof<string> -> getStrings (x2::strings) (x1)
-        | remainder -> remainder :: strings
-        let concat = 
-            match getStrings [x2] (x1) with
-            | s1::s2::[]         -> <@@ String.Concat(%%s1, %%s2) @@>
-            | s1::s2::s3::[]     -> <@@ String.Concat(%%s1, %%s2, %%s3) @@>
-            | s1::s2::s3::s4::[] -> <@@ String.Concat(%%s1, %%s2, %%s3, %%s4) @@>
-            | strings            -> Expr.Call (getMethodInfo <@ String.Concat ([||]:array<string>) @>, [Expr.NewArray (typeof<string>, strings)])
-        optimize <| concat
-    | Λ ``id`` (None, _, [x1]) -> optimize x1
-    | TraverseExpr optimize result -> result
-    | _ -> failwith "Invalid logic"
+        let rec _recursiveFunction =
+            let ``function`` =
+                Expression.Field(
+                    Expression.Constant(
+                        this,
+                        typeof<RecursiveFunc<'a,'b,'result>>),
+                    getFieldName <@ _recursiveFunction @>)
+
+            makeRecursiveFunction (fun a b -> Expression.Invoke(``function``,a,b));
+
+        override __.Invoke (a,b) = _recursiveFunction.Invoke (a,b)
+        override __.Invoke a = fun b -> _recursiveFunction.Invoke (a,b)
+
+    type RecursiveFunc<'a,'b,'c,'result> (makeRecursiveFunction:(Expression->Expression->Expression->InvocationExpression)->Func<'a,'b,'c,'result>) as this =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'result>()
+
+        let rec _recursiveFunction =
+            let ``function`` =
+                Expression.Field(
+                    Expression.Constant(
+                        this,
+                        typeof<RecursiveFunc<'a,'b,'c,'result>>),
+                    getFieldName <@ _recursiveFunction @>)
+
+            makeRecursiveFunction (fun a b c -> Expression.Invoke(``function``,a,b,c));
+
+        override __.Invoke (a,b,c) = _recursiveFunction.Invoke (a,b,c)
+        override __.Invoke a = fun b c -> _recursiveFunction.Invoke (a,b,c)
+
+    type RecursiveFunc<'a,'b,'c,'d,'result> (makeRecursiveFunction:(Expression->Expression->Expression->Expression->InvocationExpression)->Func<'a,'b,'c,'d,'result>) as this =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'d,'result>()
+
+        let rec _recursiveFunction =
+            let ``function`` =
+                Expression.Field(
+                    Expression.Constant(
+                        this,
+                        typeof<RecursiveFunc<'a,'b,'c,'d,'result>>),
+                    getFieldName <@ _recursiveFunction @>)
+
+            makeRecursiveFunction (fun a b c d -> Expression.Invoke(``function``,a,b,c,d));
+
+        override __.Invoke (a,b,c,d) = _recursiveFunction.Invoke (a,b,c,d)
+        override __.Invoke a = fun b c d -> _recursiveFunction.Invoke (a,b,c,d)
+
+    type RecursiveFunc<'a,'b,'c,'d,'e,'result> (makeRecursiveFunction:(Expression->Expression->Expression->Expression->Expression->InvocationExpression)->Func<'a,'b,'c,'d,'e,'result>) as this =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'d,'e,'result>()
+
+        let rec _recursiveFunction =
+            let ``function`` =
+                Expression.Field(
+                    Expression.Constant(
+                        this,
+                        typeof<RecursiveFunc<'a,'b,'c,'d,'e,'result>>),
+                    getFieldName <@ _recursiveFunction @>)
+
+            makeRecursiveFunction (fun a b c d e -> Expression.Invoke(``function``,a,b,c,d,e));
+
+        override __.Invoke (a,b,c,d,e) = _recursiveFunction.Invoke (a,b,c,d,e)
+        override __.Invoke a = fun b c d e -> _recursiveFunction.Invoke (a,b,c,d,e)
