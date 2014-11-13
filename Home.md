@@ -82,3 +82,76 @@ Potential recursive implementation
 
         override __.Invoke (a,b,c,d,e) = _recursiveFunction.Invoke (a,b,c,d,e)
         override __.Invoke a = fun b c d e -> _recursiveFunction.Invoke (a,b,c,d,e)
+
+Custom Operators
+
+    module ``Custom Enumerables`` =
+        let CurrentIsState preStartState (moveNext:Func<_,_>) =
+            let getEnumerator () =
+                let current = ref preStartState
+                { new IEnumerator<'a> with
+                    member __.Dispose() =  ()
+                    member __.Current : 'a = !current
+                    member __.Current : obj = upcast (!current)
+                    member __.MoveNext()  = 
+                        match moveNext.Invoke (!current) with
+                        | None -> false
+                        | Some next -> current := next; true
+                    member __.Reset() = current := preStartState }
+
+            { new IEnumerable<'a> with
+                member __.GetEnumerator() = getEnumerator ()
+                member __.GetEnumerator(): Collections.IEnumerator = upcast (getEnumerator ()) }
+
+    let inline IsType<'a,'b> = typeof<'a> = typeof<'b>
+
+    [<Sealed>]
+    type ``Custom Operators``<'a> private () =
+        static let one =
+            if   IsType<'a, sbyte>   then Expression.Constant 1y
+            elif IsType<'a, byte>    then Expression.Constant 1uy
+            elif IsType<'a, int16>   then Expression.Constant 1s
+            elif IsType<'a, uint16>  then Expression.Constant 1us
+            elif IsType<'a, int32>   then Expression.Constant 1
+            elif IsType<'a, uint32>  then Expression.Constant 1ul
+            elif IsType<'a, int64>   then Expression.Constant 1L
+            elif IsType<'a, uint64>  then Expression.Constant 1UL
+            elif IsType<'a, float32> then Expression.Constant 1.f
+            elif IsType<'a, float>   then Expression.Constant 1.
+            elif IsType<'a, bigint>  then Expression.Constant 1I
+            elif IsType<'a, decimal> then Expression.Constant 1M
+            else failwith <| sprintf "Don't support type %A" typeof<'a>
+
+        static let optionType = typeof<option<'a>>
+        static let optionConstructor = optionType.GetConstructor [| typeof<'a> |]
+
+        static let subtractOne =
+            let n = Expression.Parameter (typeof<'a>, "n")
+            let subtractOne = Expression.Lambda<Func<'a,'a>>( Expression.Subtract(n, one), n)
+            subtractOne.Compile()
+        
+        static let boundedIncrement =
+            let upper = Expression.Parameter (typeof<'a>, "upper")
+            let n     = Expression.Parameter (typeof<'a>, "n")
+
+            let next = Expression.Variable (typeof<'a>)
+            let innerIncrement =
+                Expression.Lambda(
+                    Expression.Block(
+                        [next],
+                        [   Expression.Assign (next, Expression.Add(n, one)) :> Expression
+                            Expression.Condition (
+                                Expression.LessThanOrEqual (next, upper),
+                                Expression.New (optionConstructor, next),
+                                Expression.Property (null, optionType, "None")) :> Expression ]),
+                    n)
+
+            let outerBounding =
+                Expression.Lambda<Func<'a, Func<'a, option<'a>>>> (innerIncrement, upper)
+
+            outerBounding.Compile ()
+
+        static member (..) lower upper =
+            let preStartState = subtractOne.Invoke lower
+            let moveNext = boundedIncrement.Invoke upper
+            ``Custom Enumerables``.CurrentIsState preStartState moveNext
