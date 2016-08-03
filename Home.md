@@ -480,3 +480,559 @@ Potential Native Helpers
                         )
                     block |> asExpr
 
+
+Potential byref on funcs
+
+    module HelperTypes = 
+        type Ref1Func<'result> = delegate of unit -> 'result
+        type Ref1Func<'a,'result> = delegate of byref<'a> -> 'result
+        type Ref1Func<'a,'b,'result> = delegate of byref<'a>*'b -> 'result
+        type Ref1Func<'a,'b,'c,'result> = delegate of byref<'a>*'b*'c -> 'result
+        type Ref1Func<'a,'b,'c,'d,'result> = delegate of byref<'a>*'b*'c*'d -> 'result
+        type Ref1Func<'a,'b,'c,'d,'e,'result> = delegate of byref<'a>*'b*'c*'d*'e -> 'result
+        type Ref1Func<'a,'b,'c,'d,'e,'f,'result> = delegate of byref<'a>*'b*'c*'d*'e*'f -> 'result
+        type Ref1Func<'a,'b,'c,'d,'e,'f,'g,'result> = delegate of byref<'a>*'b*'c*'d*'e*'f*'g -> 'result
+        type Ref1Func<'a,'b,'c,'d,'e,'f,'g,'h,'result> = delegate of byref<'a>*'b*'c*'d*'e*'f*'g*'h -> 'result
+        type Ref1Func<'a,'b,'c,'d,'e,'f,'g,'h,'i,'result> = delegate of byref<'a>*'b*'c*'d*'e*'f*'g*'h*'i -> 'result
+        type Ref1Func<'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'result> = delegate of byref<'a>*'b*'c*'d*'e*'f*'g*'h*'i*'j -> 'result
+        type Ref1Func<'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'result> = delegate of byref<'a>*'b*'c*'d*'e*'f*'g*'h*'i*'j*'k -> 'result
+        type Ref1Func<'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'result> = delegate of byref<'a>*'b*'c*'d*'e*'f*'g*'h*'i*'j*'k*'l -> 'result
+        type Ref1Func<'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'result> = delegate of byref<'a>*'b*'c*'d*'e*'f*'g*'h*'i*'j*'k*'l*'m -> 'result
+        type Ref1Func<'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'result> = delegate of byref<'a>*'b*'c*'d*'e*'f*'g*'h*'i*'j*'k*'l*'m*'n -> 'result
+        type Ref1Func<'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o,'result> = delegate of byref<'a>*'b*'c*'d*'e*'f*'g*'h*'i*'j*'k*'l*'m*'n*'o -> 'result
+        type Ref1Func<'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o,'p,'result> = delegate of byref<'a>*'b*'c*'d*'e*'f*'g*'h*'i*'j*'k*'l*'m*'n*'o*'p -> 'result
+        type Ref1Func<'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o,'p,'q,'result> = delegate of byref<'a>*'b*'c*'d*'e*'f*'g*'h*'i*'j*'k*'l*'m*'n*'o*'p*'q -> 'result
+        type Ref1Func<'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o,'p,'q,'r,'result> = delegate of byref<'a>*'b*'c*'d*'e*'f*'g*'h*'i*'j*'k*'l*'m*'n*'o*'p*'q*'r -> 'result
+        type Ref1Func<'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o,'p,'q,'r,'s,'result> = delegate of byref<'a>*'b*'c*'d*'e*'f*'g*'h*'i*'j*'k*'l*'m*'n*'o*'p*'q*'r*'s -> 'result
+        type Ref1Func<'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o,'p,'q,'r,'s,'t,'result> = delegate of byref<'a>*'b*'c*'d*'e*'f*'g*'h*'i*'j*'k*'l*'m*'n*'o*'p*'q*'r*'s*'t -> 'result
+
+
+
+        | Patterns.Lambda (firstVar, firstBody) as lambda ->
+            let rec getArguments args maybeBody = function
+            | Lambda (v, body) -> getArguments (v::args) (Some body) body
+            | _ -> List.rev args, maybeBody.Value
+
+            let arguments, body =
+                getArguments [] None lambda
+
+            let capturedVars =
+                let parameterVars = Set arguments
+
+                body.GetFreeVars ()
+                |> Seq.filter (fun freeVar -> not <| Set.contains freeVar parameterVars)
+                |> Seq.sortBy (fun freeVar -> freeVar.Name)
+                |> Seq.toList
+
+            let argsCount = arguments.Length
+            if argsCount > 19 then
+                // due to limitations of compiling linq quotations we have this fallback where we just pop
+                // off a single argument and try again. This gives very poor runtime performance, but I'm
+                // guessing (hoping?) that there aren't too many real world functions that have > 19 arguments.
+                let v, body = firstVar, firstBody
+
+                let vP = ConvVar v
+                let env = { env with varEnv = Map.add v (vP |> asExpression) env.varEnv }
+                let tyargs = [| v.Type; body.Type |]
+                let bodyP = ConvExpr env body
+#if PORTABLE 
+                failwith "argument counts > 19 not supported when using the portable version of FSharp.Quotations.Evaluator"
+#else
+                let convType = typedefof<System.Converter<obj,obj>>.MakeGenericType tyargs
+                let convDelegate = Expression.Lambda(convType, bodyP, [| vP |]) |> asExpression
+                Expression.Call(typeof<FuncConvert>,"ToFSharpFunc",tyargs,[| convDelegate |]) |> asExpr
+#endif
+            else
+                let stateType, makeStatePopulator =
+                    match capturedVars |> List.map (fun v -> v.Type) |> List.toArray with
+                    | [|t|] -> t, (fun _ b -> Seq.head b)
+                    | types -> StateTypeAndPopulator.create types
+
+                let stateParameter =
+                    Expression.Parameter (stateType.MakeByRefType(), "capturedState")
+
+                let stateEnvironment =
+                    match capturedVars with
+                    | v1 :: [] -> [v1, stateParameter |> asExpression]
+                    | _ -> List.mapi (fun idx var -> var, getExpressionFromState stateParameter idx) capturedVars
+
+                let varParameters =
+                    arguments
+                    |> List.map (fun var -> var, Expression.Parameter (var.Type, var.Name))
+
+                let lambdaEnv =
+                    { env with
+                         varEnv =
+                            let environmentVariables =
+                                varParameters
+                                |> List.map (fun (v,p) -> v, p |> asExpression)
+                                |> List.append stateEnvironment
+
+                            (env.varEnv, environmentVariables)
+                            ||> List.fold (fun varEnv (var, parameter) ->
+                                varEnv
+                                |> Map.add var parameter) }
+
+                let linqBody = ConvExpr lambdaEnv body
+
+                let parameters = 
+                    [ yield stateParameter
+                      yield! varParameters |> List.map snd ]
+
+                let funcTypes =
+                    [| yield! parameters |> List.map (fun p -> p.Type )
+                       yield linqBody.Type |]
+
+                let linqLambda =
+                    Expression.Lambda (getRef1FuncType funcTypes, linqBody, parameters)
+
+                let compiledFunction =
+                    linqLambda.Compile ()
+              
+                let funcFSharpTypeDef =
+                    getFuncFSharpTypedef argsCount
+
+                let parameterTypes =
+                    [|  yield stateType
+                        yield! varParameters |> List.map (fun (vars,_) -> vars.Type)
+                        yield linqBody.Type |]
+                  
+                let funcFSharpType =
+                    funcFSharpTypeDef.MakeGenericType parameterTypes
+
+                let funcFSharpConstructor =
+                    funcFSharpType.GetConstructor [| compiledFunction.GetType () |]
+
+                match capturedVars with
+                | [] ->
+                    let obj = funcFSharpConstructor.Invoke [| compiledFunction |]
+                    Expression.Constant obj |> asExpr
+                | _ ->
+                    let funcFSharpObject =
+                        Expression.Variable (funcFSharpType, makeUniqueIdentifier "funcObject")
+
+                    let newObject = 
+                        Expression.New (
+                            funcFSharpConstructor,
+                            [ Expression.Constant compiledFunction |> asExpression ])
+
+                    let setState =
+                        let stateField = 
+                            Expression.Field (funcFSharpObject, "State")
+
+                        let getVar var =
+                            match letrec with
+                            | Some letrecvar when letrecvar = var -> funcFSharpObject :> Expression
+                            | _ -> Map.find var env.varEnv
+
+                        match capturedVars with
+                        | v1 :: [] ->
+                            Expression.Assign (stateField, getVar v1) :> Expression
+                        | _ ->
+                            capturedVars
+                            |> List.map getVar
+                            |> makeStatePopulator stateField
+
+                    let assignToConstruction =
+                        Expression.Assign(funcFSharpObject, newObject) |> asExpression
+
+                    if letrec.IsSome then
+                        AsLetRecFunction (funcFSharpObject, assignToConstruction, setState)
+                    else
+                        Expression.Block (
+                            [ funcFSharpObject ],
+                            [
+                                assignToConstruction;
+                                setState;
+                                funcFSharpObject |> asExpression
+                            ]) |> asExpr
+    
+
+
+    let mutable private counter = 0
+    let makeUniqueIdentifier (name:string) =
+        let n = System.Threading.Interlocked.Increment (&counter)
+        String.Concat (name, "/", n.ToString())
+
+    [<Struct; NoComparison; NoEquality>]
+    type State<'item1> =
+        val mutable Item1 : 'item1
+
+    [<Struct; NoComparison; NoEquality>]
+    type State<'item1, 'item2> =
+        val mutable Item1 : 'item1
+        val mutable Item2 : 'item2
+
+    [<Struct; NoComparison; NoEquality>]
+    type State<'item1, 'item2, 'item3> =
+        val mutable Item1 : 'item1
+        val mutable Item2 : 'item2
+        val mutable Item3 : 'item3
+
+    [<Struct; NoComparison; NoEquality>]
+    type State<'item1, 'item2, 'item3, 'item4> =
+        val mutable Item1 : 'item1
+        val mutable Item2 : 'item2
+        val mutable Item3 : 'item3
+        val mutable Item4 : 'item4
+
+    [<Struct; NoComparison; NoEquality>]
+    type State<'item1, 'item2, 'item3, 'item4, 'item5> =
+        val mutable Item1 : 'item1
+        val mutable Item2 : 'item2
+        val mutable Item3 : 'item3
+        val mutable Item4 : 'item4
+        val mutable Item5 : 'item5
+
+    [<Struct; NoComparison; NoEquality>]
+    type State<'item1, 'item2, 'item3, 'item4, 'item5, 'item6> =
+        val mutable Item1 : 'item1
+        val mutable Item2 : 'item2
+        val mutable Item3 : 'item3
+        val mutable Item4 : 'item4
+        val mutable Item5 : 'item5
+        val mutable Item6 : 'item6
+
+    [<Struct; NoComparison; NoEquality>]
+    type State<'item1, 'item2, 'item3, 'item4, 'item5, 'item6, 'item7> =
+        val mutable Item1 : 'item1
+        val mutable Item2 : 'item2
+        val mutable Item3 : 'item3
+        val mutable Item4 : 'item4
+        val mutable Item5 : 'item5
+        val mutable Item6 : 'item6
+        val mutable Item7 : 'item7
+
+    [<Struct; NoComparison; NoEquality>]
+    type State<'item1, 'item2, 'item3, 'item4, 'item5, 'item6, 'item7, 'item8> =
+        val mutable Item1 : 'item1
+        val mutable Item2 : 'item2
+        val mutable Item3 : 'item3
+        val mutable Item4 : 'item4
+        val mutable Item5 : 'item5
+        val mutable Item6 : 'item6
+        val mutable Item7 : 'item7
+        val mutable Item8 : 'item8
+
+    [<Struct; NoComparison; NoEquality>]
+    type State<'item1, 'item2, 'item3, 'item4, 'item5, 'item6, 'item7, 'item8, 'item9> =
+        val mutable Item1 : 'item1
+        val mutable Item2 : 'item2
+        val mutable Item3 : 'item3
+        val mutable Item4 : 'item4
+        val mutable Item5 : 'item5
+        val mutable Item6 : 'item6
+        val mutable Item7 : 'item7
+        val mutable Item8 : 'item8
+        val mutable Item9 : 'item9
+
+    [<Struct; NoComparison; NoEquality>]
+    type State<'item1, 'item2, 'item3, 'item4, 'item5, 'item6, 'item7, 'item8, 'item9, 'item10> =
+        val mutable Item1  : 'item1
+        val mutable Item2  : 'item2
+        val mutable Item3  : 'item3
+        val mutable Item4  : 'item4
+        val mutable Item5  : 'item5
+        val mutable Item6  : 'item6
+        val mutable Item7  : 'item7
+        val mutable Item8  : 'item8
+        val mutable Item9  : 'item9
+        val mutable Item10 : 'item10
+
+    [<Struct; NoComparison; NoEquality>]
+    type State<'item1, 'item2, 'item3, 'item4, 'item5, 'item6, 'item7, 'item8, 'item9, 'item10, 'item11> =
+        val mutable Item1  : 'item1
+        val mutable Item2  : 'item2
+        val mutable Item3  : 'item3
+        val mutable Item4  : 'item4
+        val mutable Item5  : 'item5
+        val mutable Item6  : 'item6
+        val mutable Item7  : 'item7
+        val mutable Item8  : 'item8
+        val mutable Item9  : 'item9
+        val mutable Item10 : 'item10
+        val mutable Item11 : 'item11
+
+    [<Struct; NoComparison; NoEquality>]
+    type State<'item1, 'item2, 'item3, 'item4, 'item5, 'item6, 'item7, 'item8, 'item9, 'item10, 'item11, 'item12> =
+        val mutable Item1  : 'item1
+        val mutable Item2  : 'item2
+        val mutable Item3  : 'item3
+        val mutable Item4  : 'item4
+        val mutable Item5  : 'item5
+        val mutable Item6  : 'item6
+        val mutable Item7  : 'item7
+        val mutable Item8  : 'item8
+        val mutable Item9  : 'item9
+        val mutable Item10 : 'item10
+        val mutable Item11 : 'item11
+        val mutable Item12 : 'item12
+
+    [<Struct; NoComparison; NoEquality>]
+    type State<'item1, 'item2, 'item3, 'item4, 'item5, 'item6, 'item7, 'item8, 'item9, 'item10, 'item11, 'item12, 'item13> =
+        val mutable Item1  : 'item1
+        val mutable Item2  : 'item2
+        val mutable Item3  : 'item3
+        val mutable Item4  : 'item4
+        val mutable Item5  : 'item5
+        val mutable Item6  : 'item6
+        val mutable Item7  : 'item7
+        val mutable Item8  : 'item8
+        val mutable Item9  : 'item9
+        val mutable Item10 : 'item10
+        val mutable Item11 : 'item11
+        val mutable Item12 : 'item12
+        val mutable Item13 : 'item13
+
+    [<Struct; NoComparison; NoEquality>]
+    type State<'item1, 'item2, 'item3, 'item4, 'item5, 'item6, 'item7, 'item8, 'item9, 'item10, 'item11, 'item12, 'item13, 'item14> =
+        val mutable Item1  : 'item1
+        val mutable Item2  : 'item2
+        val mutable Item3  : 'item3
+        val mutable Item4  : 'item4
+        val mutable Item5  : 'item5
+        val mutable Item6  : 'item6
+        val mutable Item7  : 'item7
+        val mutable Item8  : 'item8
+        val mutable Item9  : 'item9
+        val mutable Item10 : 'item10
+        val mutable Item11 : 'item11
+        val mutable Item12 : 'item12
+        val mutable Item13 : 'item13
+        val mutable Item14 : 'item14
+
+    [<Struct; NoComparison; NoEquality>]
+    type State<'item1, 'item2, 'item3, 'item4, 'item5, 'item6, 'item7, 'item8, 'item9, 'item10, 'item11, 'item12, 'item13, 'item14, 'item15> =
+        val mutable Item1  : 'item1
+        val mutable Item2  : 'item2
+        val mutable Item3  : 'item3
+        val mutable Item4  : 'item4
+        val mutable Item5  : 'item5
+        val mutable Item6  : 'item6
+        val mutable Item7  : 'item7
+        val mutable Item8  : 'item8
+        val mutable Item9  : 'item9
+        val mutable Item10 : 'item10
+        val mutable Item11 : 'item11
+        val mutable Item12 : 'item12
+        val mutable Item13 : 'item13
+        val mutable Item14 : 'item14
+        val mutable Item15 : 'item15
+
+    [<Struct; NoComparison; NoEquality>]
+    type State<'item1, 'item2, 'item3, 'item4, 'item5, 'item6, 'item7, 'item8, 'item9, 'item10, 'item11, 'item12, 'item13, 'item14, 'item15, 'rest> =
+        val mutable Item1  : 'item1
+        val mutable Item2  : 'item2
+        val mutable Item3  : 'item3
+        val mutable Item4  : 'item4
+        val mutable Item5  : 'item5
+        val mutable Item6  : 'item6
+        val mutable Item7  : 'item7
+        val mutable Item8  : 'item8
+        val mutable Item9  : 'item9
+        val mutable Item10 : 'item10
+        val mutable Item11 : 'item11
+        val mutable Item12 : 'item12
+        val mutable Item13 : 'item13
+        val mutable Item14 : 'item14
+        val mutable Item15 : 'item15
+        val mutable Rest   : 'rest
+
+    let rec getExpressionFromState (state:Expression) idx =
+        if idx >= 15
+            then getExpressionFromState (Expression.Field(state, "Rest")) (idx-15)
+            else Expression.Field (state, "Item" + (idx+1).ToString()) :> Expression
+
+
+
+    module StateTypeAndPopulator =
+        let private getStateItem (state:Expression) idx =
+            match idx with
+            | n when n < 15 -> Expression.Field (state, "Item" + string (idx+1)) :> Expression
+            | 15 -> Expression.Field (state, "Rest") :> Expression
+            | _ -> failwith "Expected idx to be <= 15"
+
+        let private assignToState (state:Expression) (items) =
+            items
+            |> Seq.mapi (fun idx item -> Expression.Assign(getStateItem state idx, item) :> Expression)
+
+        let private createStateTypeAndPopulator<'a> types =
+            let state = typedefof<'a>.MakeGenericType types
+            let statePopulator (theStateObject:Expression) (items:seq<Expression>) =
+                let assignItems =
+                    assignToState theStateObject items
+                Expression.Block assignItems :> Expression
+            state, statePopulator
+
+        let rec create (types:array<_>) =
+            match types.Length with
+            |  0 -> typeof<Unit>, (fun (_:Expression) _ -> unitNull)
+            |  1 -> types |> createStateTypeAndPopulator<State<_>>
+            |  2 -> types |> createStateTypeAndPopulator<State<_,_>>
+            |  3 -> types |> createStateTypeAndPopulator<State<_,_,_>>
+            |  4 -> types |> createStateTypeAndPopulator<State<_,_,_,_>>
+            |  5 -> types |> createStateTypeAndPopulator<State<_,_,_,_,_>>
+            |  6 -> types |> createStateTypeAndPopulator<State<_,_,_,_,_,_>>
+            |  7 -> types |> createStateTypeAndPopulator<State<_,_,_,_,_,_,_>>
+            |  8 -> types |> createStateTypeAndPopulator<State<_,_,_,_,_,_,_,_>>
+            |  9 -> types |> createStateTypeAndPopulator<State<_,_,_,_,_,_,_,_,_>>
+            | 10 -> types |> createStateTypeAndPopulator<State<_,_,_,_,_,_,_,_,_,_>>
+            | 11 -> types |> createStateTypeAndPopulator<State<_,_,_,_,_,_,_,_,_,_,_>>
+            | 12 -> types |> createStateTypeAndPopulator<State<_,_,_,_,_,_,_,_,_,_,_,_>>
+            | 13 -> types |> createStateTypeAndPopulator<State<_,_,_,_,_,_,_,_,_,_,_,_,_>>
+            | 14 -> types |> createStateTypeAndPopulator<State<_,_,_,_,_,_,_,_,_,_,_,_,_,_>>
+            | 15 -> types |> createStateTypeAndPopulator<State<_,_,_,_,_,_,_,_,_,_,_,_,_,_,_>>
+            | _ ->
+                let slice = types.[15..]
+                let innerState, innerPopulator = create slice
+                let sliceTypes = [| yield! types.[0..14]; yield innerState |]
+                let stateType = typedefof<State<_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_>>.MakeGenericType sliceTypes
+                let statePopulator (populatee:Expression) (items:seq<Expression>) =
+                    let args = [|
+                        yield! Seq.take 15 items |> assignToState populatee
+                        yield innerPopulator (getStateItem populatee 15) (Seq.skip 15 items) |]
+                    Expression.Block args :> Expression
+                stateType, statePopulator
+
+    let getRef1FuncType (args:Type[])  = 
+        match args.Length with 
+        |  1 -> typedefof<Ref1Func<_>>.MakeGenericType args
+        |  2 -> typedefof<Ref1Func<_,_>>.MakeGenericType args
+        |  3 -> typedefof<Ref1Func<_,_,_>>.MakeGenericType args
+        |  4 -> typedefof<Ref1Func<_,_,_,_>>.MakeGenericType args
+        |  5 -> typedefof<Ref1Func<_,_,_,_,_>>.MakeGenericType args
+        |  6 -> typedefof<Ref1Func<_,_,_,_,_,_>>.MakeGenericType args
+        |  7 -> typedefof<Ref1Func<_,_,_,_,_,_,_>>.MakeGenericType args
+        |  8 -> typedefof<Ref1Func<_,_,_,_,_,_,_,_>>.MakeGenericType args
+        |  9 -> typedefof<Ref1Func<_,_,_,_,_,_,_,_,_>>.MakeGenericType args
+        | 10 -> typedefof<Ref1Func<_,_,_,_,_,_,_,_,_,_>>.MakeGenericType args
+        | 11 -> typedefof<Ref1Func<_,_,_,_,_,_,_,_,_,_,_>>.MakeGenericType args
+        | 12 -> typedefof<Ref1Func<_,_,_,_,_,_,_,_,_,_,_,_>>.MakeGenericType args
+        | 13 -> typedefof<Ref1Func<_,_,_,_,_,_,_,_,_,_,_,_,_>>.MakeGenericType args
+        | 14 -> typedefof<Ref1Func<_,_,_,_,_,_,_,_,_,_,_,_,_,_>>.MakeGenericType args
+        | 15 -> typedefof<Ref1Func<_,_,_,_,_,_,_,_,_,_,_,_,_,_,_>>.MakeGenericType args
+        | 16 -> typedefof<Ref1Func<_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_>>.MakeGenericType args
+        | 17 -> typedefof<Ref1Func<_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_>>.MakeGenericType args
+        | 18 -> typedefof<Ref1Func<_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_>>.MakeGenericType args
+        | 19 -> typedefof<Ref1Func<_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_>>.MakeGenericType args
+        | 20 -> typedefof<Ref1Func<_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_>>.MakeGenericType args
+        | 21 -> typedefof<Ref1Func<_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_>>.MakeGenericType args
+        | _ -> raise <| NotSupportedException "Quotation expressions with statements or closures containing more then 20 free variables may not be translated in this release of the F# PowerPack. This is due to limitations in the variable binding expression forms available in LINQ expression trees"
+            
+    type FuncFSharp<'state,'a> (f:Ref1Func<'state,'a>) =
+        inherit FSharpFunc<unit, 'a>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke _ = f.Invoke (&this.State)
+
+    type FuncFSharp<'state,'a,'b> (f:Ref1Func<'state,'a,'b>) =
+        inherit FSharpFunc<'a,'b>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke a = f.Invoke (&this.State,a)
+
+    type FuncFSharp<'state,'a,'b,'c> (f:Ref1Func<'state,'a,'b,'c>) =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke (a,b) = f.Invoke (&this.State,a,b)
+        override this.Invoke a = fun b -> f.Invoke (&this.State,a,b)
+
+    type FuncFSharp<'state,'a,'b,'c,'d> (f:Ref1Func<'state,'a,'b,'c,'d>) =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'d>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke (a,b,c) = f.Invoke (&this.State,a,b,c)
+        override this.Invoke a = fun b c -> f.Invoke (&this.State,a,b,c)
+
+    type FuncFSharp<'state,'a,'b,'c,'d,'e> (f:Ref1Func<'state,'a,'b,'c,'d,'e>) =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'d,'e>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke (a,b,c,d) = f.Invoke (&this.State,a,b,c,d)
+        override this.Invoke a = fun b c d -> f.Invoke (&this.State,a,b,c,d)
+
+    type FuncFSharp<'state,'a,'b,'c,'d,'e,'f> (f:Ref1Func<'state,'a,'b,'c,'d,'e,'f>) =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'d,'e,'f>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke (a,b,c,d,e) = f.Invoke (&this.State,a,b,c,d,e)
+        override this.Invoke a = fun b c d e -> f.Invoke (&this.State,a,b,c,d,e)
+
+    type FuncFSharp<'state,'a,'b,'c,'d,'e,'f,'g> (func:Ref1Func<'state,'a,'b,'c,'d,'e,'f,'g>) =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'d,'e,'f->'g>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke (a,b,c,d,e) = fun f -> func.Invoke (&this.State,a,b,c,d,e,f)
+        override this.Invoke a = fun b c d e f -> func.Invoke (&this.State,a,b,c,d,e,f)
+
+    type FuncFSharp<'state,'a,'b,'c,'d,'e,'f,'g,'h> (func:Ref1Func<'state,'a,'b,'c,'d,'e,'f,'g,'h>) =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'d,'e,'f->'g->'h>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke (a,b,c,d,e) = fun f g -> func.Invoke (&this.State,a,b,c,d,e,f,g)
+        override this.Invoke a = fun b c d e f g -> func.Invoke (&this.State,a,b,c,d,e,f,g)
+
+    type FuncFSharp<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i> (func:Ref1Func<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i>) =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'d,'e,'f->'g->'h->'i>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke (a,b,c,d,e) = fun f g h -> func.Invoke (&this.State,a,b,c,d,e,f,g,h)
+        override this.Invoke a = fun b c d e f g h -> func.Invoke (&this.State,a,b,c,d,e,f,g,h)
+
+    type FuncFSharp<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j> (func:Ref1Func<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j>) =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'d,'e,'f->'g->'h->'i->'j>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke (a,b,c,d,e) = fun f g h i -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i)
+        override this.Invoke a = fun b c d e f g h i -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i)
+
+    type FuncFSharp<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k> (func:Ref1Func<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k>) =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'d,'e,'f->'g->'h->'i->'j->'k>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke (a,b,c,d,e) = fun f g h i j -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j)
+        override this.Invoke a = fun b c d e f g h i j -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j)
+
+    type FuncFSharp<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l> (func:Ref1Func<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l>) =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'d,'e,'f->'g->'h->'i->'j->'k->'l>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke (a,b,c,d,e) = fun f g h i j k -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j,k)
+        override this.Invoke a = fun b c d e f g h i j k -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j,k)
+
+    type FuncFSharp<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m> (func:Ref1Func<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m>) =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'d,'e,'f->'g->'h->'i->'j->'k->'l->'m>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke (a,b,c,d,e) = fun f g h i j k l -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j,k,l)
+        override this.Invoke a = fun b c d e f g h i j k l -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j,k,l)
+
+    type FuncFSharp<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n> (func:Ref1Func<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n>) =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'d,'e,'f->'g->'h->'i->'j->'k->'l->'m->'n>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke (a,b,c,d,e) = fun f g h i j k l m -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j,k,l,m)
+        override this.Invoke a = fun b c d e f g h i j k l m -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j,k,l,m)
+
+    type FuncFSharp<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o> (func:Ref1Func<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o>) =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'d,'e,'f->'g->'h->'i->'j->'k->'l->'m->'n->'o>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke (a,b,c,d,e) = fun f g h i j k l m n -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j,k,l,m,n)
+        override this.Invoke a = fun b c d e f g h i j k l m n -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j,k,l,m,n)
+
+    type FuncFSharp<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o,'p> (func:Ref1Func<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o,'p>) =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'d,'e,'f->'g->'h->'i->'j->'k->'l->'m->'n->'o->'p>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke (a,b,c,d,e) = fun f g h i j k l m n o -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j,k,l,m,n,o)
+        override this.Invoke a = fun b c d e f g h i j k l m n o -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j,k,l,m,n,o)
+
+    type FuncFSharp<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o,'p,'q> (func:Ref1Func<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o,'p,'q>) =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'d,'e,'f->'g->'h->'i->'j->'k->'l->'m->'n->'o->'p->'q>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke (a,b,c,d,e) = fun f g h i j k l m n o p -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p)
+        override this.Invoke a = fun b c d e f g h i j k l m n o p -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p)
+
+    type FuncFSharp<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o,'p,'q,'r> (func:Ref1Func<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o,'p,'q,'r>) =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'d,'e,'f->'g->'h->'i->'j->'k->'l->'m->'n->'o->'p->'q->'r>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke (a,b,c,d,e) = fun f g h i j k l m n o p q -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q)
+        override this.Invoke a = fun b c d e f g h i j k l m n o p q -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q)
+
+    type FuncFSharp<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o,'p,'q,'r,'s> (func:Ref1Func<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o,'p,'q,'r,'s>) =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'d,'e,'f->'g->'h->'i->'j->'k->'l->'m->'n->'o->'p->'q->'r->'s>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke (a,b,c,d,e) = fun f g h i j k l m n o p q r -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r)
+        override this.Invoke a = fun b c d e f g h i j k l m n o p q r -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r)
+
+    type FuncFSharp<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o,'p,'q,'r,'s,'t> (func:Ref1Func<'state,'a,'b,'c,'d,'e,'f,'g,'h,'i,'j,'k,'l,'m,'n,'o,'p,'q,'r,'s,'t>) =
+        inherit OptimizedClosures.FSharpFunc<'a,'b,'c,'d,'e,'f->'g->'h->'i->'j->'k->'l->'m->'n->'o->'p->'q->'r->'s->'t>()
+        [<Core.DefaultValue false>] val mutable State : 'state
+        override this.Invoke (a,b,c,d,e) = fun f g h i j k l m n o p q r s -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s)
+        override this.Invoke a = fun b c d e f g h i j k l m n o p q r s -> func.Invoke (&this.State,a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s)
